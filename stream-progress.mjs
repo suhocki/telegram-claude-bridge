@@ -24,6 +24,17 @@ export function isResultEvent(event) {
   return event?.type === 'result'
 }
 
+// claude -p emits its `result` and then stays alive until every background Bash task exits
+// (a Chrome started with run_in_background never does), so after a result the bridge arms a
+// short exit-grace timer and stops claude itself if it lingers. A fresh `system/init` means a
+// background task finished and claude started a follow-up turn on its own, so the timer is
+// dropped and that turn's own result re-arms it.
+export function lingerTimerAction(event) {
+  if (isResultEvent(event)) return 'arm'
+  if (event?.type === 'system' && event.subtype === 'init') return 'disarm'
+  return null
+}
+
 // every stream-json event carries session_id, not just the final `result` one a hard kill may prevent from ever arriving
 export function extractSessionId(event) {
   return typeof event?.session_id === 'string' && event.session_id ? event.session_id : null

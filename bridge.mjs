@@ -216,6 +216,7 @@ import {
   createLineSplitter,
   parseJsonlLine,
   isResultEvent,
+  lingerTimerAction,
   extractSessionId,
   createProgressTracker,
   createStatusUpdater,
@@ -730,6 +731,8 @@ async function sendAttachments(chatId, filePaths, replyToMessageId, threadId) {
 }
 
 const CANCEL_SIGKILL_GRACE_MS = 3000
+// how long claude may keep running after its result event before the bridge stops it (see lingerTimerAction)
+const RESULT_EXIT_GRACE_MS = config.resultExitGraceMs ?? 10 * 1000
 
 // Returns { promise, cancel } instead of a plain Promise so a caller can kill the run
 // early (e.g. a Telegram "Cancel" button) without waiting for it to finish on its own.
@@ -778,6 +781,36 @@ function runClaude(prompt, sessionId, onEvent, authMode, modelConfig, notifyThre
   let timedOut = false
   let timedOutReason = null // 'idle' | 'absolute' — first one to fire wins, kept distinct so a future log/metric can tell a hang apart from a runaway loop
   let turnTimeoutTimer = null
+  let lingerTimer = null
+  let lingerKilled = false
+  function clearLingerTimer() {
+    if (lingerTimer) clearTimeout(lingerTimer)
+    lingerTimer = null
+  }
+  // only claude's own pid gets SIGTERM, so a detached tool (Chrome on a CDP port) can outlive the turn;
+  // the group SIGKILL is the fallback if claude ignores it
+  function stopLingeringClaude() {
+    lingerTimer = null
+    if (child.exitCode != null || child.signalCode != null) return
+    log(`claude still running ${RESULT_EXIT_GRACE_MS}ms after its result (background task?), stopping it`)
+    lingerKilled = true
+    try {
+      process.kill(child.pid, 'SIGTERM')
+    } catch (e) {
+      log('linger: SIGTERM failed', e.message)
+    }
+    if (!sigkillTimer) {
+      sigkillTimer = setTimeout(() => {
+        if (child.exitCode == null && child.signalCode == null) {
+          try {
+            process.kill(-child.pid, 'SIGKILL')
+          } catch (e) {
+            log('linger: SIGKILL failed', e.message)
+          }
+        }
+      }, CANCEL_SIGKILL_GRACE_MS)
+    }
+  }
   function markTimedOut(reason) {
     if (timedOut) return // already timed out via the other timer — don't overwrite which one actually caught it
     timedOut = true
@@ -809,6 +842,12 @@ function runClaude(prompt, sessionId, onEvent, authMode, modelConfig, notifyThre
         if (capturedSessionId != null) persistCapturedSessionId(notifyThreadKey, capturedSessionId)
       }
       if (isResultEvent(event)) result = event
+      const lingerAction = lingerTimerAction(event)
+      if (lingerAction === 'disarm') clearLingerTimer()
+      if (lingerAction === 'arm' && RESULT_EXIT_GRACE_MS) {
+        clearLingerTimer()
+        lingerTimer = setTimeout(stopLingeringClaude, RESULT_EXIT_GRACE_MS)
+      }
       if (onEvent) {
         // onEvent may be async (it can send/delete subagent placeholder messages);
         // fire-and-forget it here, same as before, but catch both sync throws and
@@ -822,12 +861,24 @@ function runClaude(prompt, sessionId, onEvent, authMode, modelConfig, notifyThre
   child.stderr.on('data', d => (err = appendCapped(err, d, 2000)))
 
   const promise = new Promise((resolve, reject) => {
+    // a grandchild that inherited claude's stdout can keep 'close' from ever firing, so a linger stop settles on 'exit'
+    child.on('exit', () => {
+      clearLingerTimer()
+      if (lingerKilled && result) {
+        if (sigkillTimer) clearTimeout(sigkillTimer)
+        if (turnTimeoutTimer) clearTimeout(turnTimeoutTimer)
+        if (absoluteTimeoutTimer) clearTimeout(absoluteTimeoutTimer)
+        resolve(result)
+      }
+    })
     child.on('error', e => {
+      clearLingerTimer()
       if (turnTimeoutTimer) clearTimeout(turnTimeoutTimer)
       if (absoluteTimeoutTimer) clearTimeout(absoluteTimeoutTimer)
       reject(e)
     })
     child.on('close', code => {
+      clearLingerTimer()
       if (sigkillTimer) clearTimeout(sigkillTimer)
       if (turnTimeoutTimer) clearTimeout(turnTimeoutTimer)
       if (absoluteTimeoutTimer) clearTimeout(absoluteTimeoutTimer)

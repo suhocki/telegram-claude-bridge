@@ -23,6 +23,7 @@ import {
   createProgressTracker,
   createStatusUpdater,
   createChatRateGate,
+  lingerTimerAction,
 } from '../stream-progress.mjs'
 
 test('createLineSplitter yields complete lines and buffers partial ones', () => {
@@ -912,4 +913,13 @@ test('regression: the subagent tool is really named "Agent" in a real captured c
 
   assert.equal(spawnedIds.length, 1, 'exactly one subagent should have been detected in this fixture')
   assert.deepEqual(finishedIds, spawnedIds, 'the one subagent detected should also be detected as finished')
+})
+
+test('lingerTimerAction arms on result, disarms on a follow-up turn init, ignores the rest', () => {
+  assert.equal(lingerTimerAction({ type: 'result', subtype: 'success' }), 'arm')
+  assert.equal(lingerTimerAction({ type: 'system', subtype: 'init', session_id: 's' }), 'disarm')
+  assert.equal(lingerTimerAction({ type: 'system', subtype: 'task_notification' }), null)
+  assert.equal(lingerTimerAction({ type: 'system', subtype: 'background_tasks_changed', tasks: [] }), null)
+  assert.equal(lingerTimerAction({ type: 'assistant' }), null)
+  assert.equal(lingerTimerAction(null), null)
 })

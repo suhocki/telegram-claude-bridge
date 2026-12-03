@@ -97,3 +97,7 @@ log/state files, but cannot originate the "incoming user message" side itself.
 ## Lesson: chaining jobs
 
 To make job B wait for job A, do not `pgrep -f <prompt-file-name>`: job commands use `claude -p "$(cat file)"`, so the file name is not in any process command line and B starts at once. Wait on a marker file that A writes at the end (`... ; touch state/jobs/<proj>/A.done`) instead.
+
+## Lesson: a turn that never ends
+
+`claude -p` emits its `result` event and then keeps running until every Bash `run_in_background` task exits, and starts a follow-up turn when one does. A long-lived one (Chrome for Allegro) kept the turn open forever: placeholder stuck with Cancel, raw `REACT:` visible. `runClaude` now stops claude `RESULT_EXIT_GRACE_MS` (10 s, config `resultExitGraceMs`) after a result unless a new `system/init` shows a follow-up turn started.
