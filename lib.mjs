@@ -869,7 +869,8 @@ export function parseCallbackData(data) {
 export const CONFIG_MODELS = ['fable', 'sonnet', 'opus']
 export const CONFIG_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 
-// sonnet is claude's confirmed no-flag default; medium is an unverified guess, not confirmed against the CLI
+// Always passed explicitly (see buildModelConfigArgs): claude's own no-flag default is Opus, not Sonnet,
+// so leaving the flags off made the pin's ✅ lie about the model actually answering.
 export const DEFAULT_CONFIG_MODEL = 'sonnet'
 export const DEFAULT_CONFIG_EFFORT = 'medium'
 
@@ -902,11 +903,11 @@ export function isValidModelConfigValue(field, value) {
   return false
 }
 
+// Always emits both flags, falling back to the same defaults the pin checkmarks, so the pin shows what really runs.
 export function buildModelConfigArgs(entry) {
-  const args = []
-  if (entry?.model) args.push('--model', entry.model)
-  if (entry?.effort) args.push('--effort', entry.effort)
-  return args
+  const model = CONFIG_MODELS.includes(entry?.model) ? entry.model : DEFAULT_CONFIG_MODEL
+  const effort = CONFIG_EFFORTS.includes(entry?.effort) ? entry.effort : DEFAULT_CONFIG_EFFORT
+  return ['--model', model, '--effort', effort]
 }
 
 export function buildConfigPinText(session) {

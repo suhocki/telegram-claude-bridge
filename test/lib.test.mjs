@@ -1970,14 +1970,17 @@ test('isValidModelConfigValue: accepts only the known model/effort/auth values',
   assert.equal(isValidModelConfigValue('bogus', 'x'), false)
 })
 
-test('buildModelConfigArgs: no entry means no flags at all (inherits the CLI default)', () => {
-  assert.deepEqual(buildModelConfigArgs({}), [])
-  assert.deepEqual(buildModelConfigArgs(undefined), [])
+test('buildModelConfigArgs: no entry still passes the pin defaults explicitly (CLI default is Opus, not what the pin shows)', () => {
+  const defaults = ['--model', DEFAULT_CONFIG_MODEL, '--effort', DEFAULT_CONFIG_EFFORT]
+  assert.deepEqual(buildModelConfigArgs({}), defaults)
+  assert.deepEqual(buildModelConfigArgs(undefined), defaults)
+  assert.deepEqual(buildModelConfigArgs({ model: 'bogus', effort: 'bogus' }), defaults)
+  assert.equal(DEFAULT_CONFIG_MODEL, 'sonnet')
 })
 
 test('buildModelConfigArgs: model and/or effort become --model/--effort flags', () => {
-  assert.deepEqual(buildModelConfigArgs({ model: 'opus' }), ['--model', 'opus'])
-  assert.deepEqual(buildModelConfigArgs({ effort: 'high' }), ['--effort', 'high'])
+  assert.deepEqual(buildModelConfigArgs({ model: 'opus' }), ['--model', 'opus', '--effort', DEFAULT_CONFIG_EFFORT])
+  assert.deepEqual(buildModelConfigArgs({ effort: 'high' }), ['--model', DEFAULT_CONFIG_MODEL, '--effort', 'high'])
   assert.deepEqual(buildModelConfigArgs({ model: 'opus', effort: 'high' }), ['--model', 'opus', '--effort', 'high'])
 })
 
