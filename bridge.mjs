@@ -16,10 +16,11 @@ import {
   openSync,
   closeSync,
   readSync,
+  unlinkSync,
 } from 'node:fs'
 import { spawn } from 'node:child_process'
 import path from 'node:path'
-import { homedir } from 'node:os'
+import { homedir, freemem, totalmem } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { resolveAnthropicApiKey } from './keychain-key.mjs'
 import {
@@ -3179,6 +3180,7 @@ async function poll() {
     }
   }
   log('bridge started, cwd=', cwd, 'offset=', state.offset, 'bot=', botIdentity.username)
+  await reportStartupCause()
   for (;;) {
     try {
       const updates = await tg(
@@ -3312,6 +3314,32 @@ function migrateLegacyAuthModeIfNeeded() {
 }
 
 process.on('unhandledRejection', e => log('unhandled rejection', e))
+
+// A marker file exists while the bridge runs and is removed on a clean SIGTERM/SIGINT. If it is still there at start, the last run
+// was killed (jetsam / crash / kill -9): say so in the log with memory info, and tell the chats that were active just before.
+const aliveMarkerFile = path.join(stateDir, `${path.basename(stateFile, '.json')}.alive`)
+function removeAliveMarker() {
+  try { unlinkSync(aliveMarkerFile) } catch {}
+}
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, () => { removeAliveMarker(); process.exit(0) })
+}
+async function reportStartupCause() {
+  const unclean = existsSync(aliveMarkerFile)
+  let lastAlive = null
+  if (unclean) { try { lastAlive = Number(readFileSync(aliveMarkerFile, 'utf8')) || null } catch {} }
+  writeFileSync(aliveMarkerFile, String(Date.now()))
+  setInterval(() => { try { writeFileSync(aliveMarkerFile, String(Date.now())) } catch {} }, 60_000).unref()
+  log(`start cause: ${unclean ? 'UNCLEAN (previous run was killed)' : 'clean'}, free mem ${Math.round(freemem() / 1048576)} MB of ${Math.round(totalmem() / 1048576)} MB`)
+  if (!unclean || !lastAlive) return
+  for (const [key, ts] of Object.entries(state.threadActivity ?? {})) {
+    if (!isThreadKeyAuthorized(key) || !(lastAlive - ts < 15 * 60_000) || Date.now() - lastAlive > 60 * 60_000) continue
+    const { chatId, threadId } = parseThreadKey(key)
+    try {
+      await sendReply(chatId, 'Мост был перезапущен системой (аварийно). Если ответ на ваше последнее сообщение не пришёл, повторите его.', undefined, undefined, threadId)
+    } catch (e) { log('restart notice failed', key, e.message) }
+  }
+}
 migrateLegacyAuthModeIfNeeded()
 sweepStateDirectories()
 setInterval(sweepStateDirectories, RETENTION_SWEEP_INTERVAL_MS)

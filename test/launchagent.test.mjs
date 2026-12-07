@@ -43,6 +43,16 @@ test('buildLaunchAgentPlist: emits a ThrottleInterval so a fast crash loop canno
   assert.match(xml, /<key>ThrottleInterval<\/key>\s*<integer>\d+<\/integer>/)
 })
 
+test('buildLaunchAgentPlist: ProcessType Interactive so macOS jetsam picks the bridge last', () => {
+  const xml = buildLaunchAgentPlist({
+    label: 'com.tgbridge.tldr',
+    programArguments: ['/usr/bin/node'],
+    workingDirectory: '/repo',
+    logPath: '/logs/telegram-bridge-tldr.log',
+  })
+  assert.match(xml, /<key>ProcessType<\/key>\s*<string>Interactive<\/string>/)
+})
+
 test('buildLaunchAgentPlist: StandardOutPath and StandardErrorPath both point at the same log file', () => {
   const xml = buildLaunchAgentPlist({
     label: 'com.tgbridge.tldr',

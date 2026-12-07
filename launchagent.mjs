@@ -54,7 +54,7 @@ export function buildLaunchAgentPlist({ label, programArguments, workingDirector
   checkCommonFields({ label, programArguments, workingDirectory, logPath })
   // Without this, a fast crash loop restarts as fast as launchd allows, hammering the Telegram API.
   const schedulingXml =
-    '  <key>RunAtLoad</key>\n  <true/>\n  <key>KeepAlive</key>\n  <true/>\n  <key>ThrottleInterval</key>\n  <integer>10</integer>\n'
+    '  <key>RunAtLoad</key>\n  <true/>\n  <key>KeepAlive</key>\n  <true/>\n  <key>ThrottleInterval</key>\n  <integer>10</integer>\n  <key>ProcessType</key>\n  <string>Interactive</string>\n'
   return renderPlist({ label, programArguments, workingDirectory, logPath, env, schedulingXml })
 }
 
