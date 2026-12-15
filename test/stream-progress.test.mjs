@@ -171,7 +171,7 @@ test('createProgressTracker: a subagent turn with no tool calls (only thinking+t
 
 test('extractToolResults reads tool_result blocks off a user message', () => {
   const event = { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'hi', is_error: false }] } }
-  assert.deepEqual(extractToolResults(event), [{ id: 'toolu_1', isError: false }])
+  assert.deepEqual(extractToolResults(event), [{ id: 'toolu_1', isError: false, text: 'hi' }])
 })
 
 test('extractToolResults reads multiple parallel tool_result blocks and defaults is_error to false', () => {
@@ -185,8 +185,8 @@ test('extractToolResults reads multiple parallel tool_result blocks and defaults
     },
   }
   assert.deepEqual(extractToolResults(event), [
-    { id: 'toolu_1', isError: false },
-    { id: 'toolu_2', isError: true },
+    { id: 'toolu_1', isError: false, text: 'hi' },
+    { id: 'toolu_2', isError: true, text: 'boom' },
   ])
 })
 
@@ -922,4 +922,19 @@ test('lingerTimerAction arms on result, disarms on a follow-up turn init, ignore
   assert.equal(lingerTimerAction({ type: 'system', subtype: 'background_tasks_changed', tasks: [] }), null)
   assert.equal(lingerTimerAction({ type: 'assistant' }), null)
   assert.equal(lingerTimerAction(null), null)
+})
+
+test('createProgressTracker heartbeat: footer shows output ends and idle time', async () => {
+  const { createProgressTracker } = await import('../stream-progress.mjs')
+  let t = 0
+  const tr = createProgressTracker('w', { heartbeat: true, now: () => t })
+  tr.ingest({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'a', name: 'Bash', input: { command: 'ls' } }] } })
+  assert.match(tr.snapshot().text, /↳ \(no output\) · running$/)
+  t = 12000
+  assert.match(tr.snapshot().text, /running 10s$/)
+  t = 13000
+  tr.ingest({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'a', content: 'x\n' + 'a'.repeat(30) + 'MID' + 'b'.repeat(40) }] } })
+  t = 75000
+  const text = tr.snapshot().text
+  assert.match(text, /↳ a{22}…b{32} · 1m 00s ago$/)
 })

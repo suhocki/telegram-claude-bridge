@@ -1911,6 +1911,7 @@ function createPlaceholderController(
   const tracker = createProgressTracker(initialStatus, {
     renderTranscript: (historyLines, liveText, fullTexts) => renderRichTranscript(historyLines, liveText, { fullTexts }),
     initialCheckpointLines,
+    heartbeat: true,
   })
   let sending = false
   let pending

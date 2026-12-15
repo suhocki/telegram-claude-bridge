@@ -88,7 +88,13 @@ export function extractToolResults(event) {
   if (!Array.isArray(content)) return []
   return content
     .filter(block => block?.type === 'tool_result' && typeof block.tool_use_id === 'string')
-    .map(block => ({ id: block.tool_use_id, isError: Boolean(block.is_error) }))
+    .map(block => ({ id: block.tool_use_id, isError: Boolean(block.is_error), text: toolResultText(block.content) }))
+}
+
+function toolResultText(content) {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content.map(c => (c?.type === 'text' && typeof c.text === 'string' ? c.text : '')).join('\n')
 }
 
 // The subagent-launching tool is named "Agent" in claude -p's stream-json output
@@ -204,6 +210,21 @@ function ephemeralFullText(entry) {
   return entry.kind === 'thinking' ? entry.full : null
 }
 
+export function formatIdle(ms) {
+  const sec = Math.floor(ms / 5000) * 5 // 5 s buckets keep the edit rate low
+  if (sec < 5) return ''
+  return sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${String(sec % 60).padStart(2, '0')}s`
+}
+
+// Start and end of the last non-empty output line, so a long line still shows both ends.
+export function summarizeOutput(text, head = 22, tail = 32) {
+  const lines = String(text ?? '').split('\n').map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean)
+  const line = lines[lines.length - 1]
+  if (!line) return ''
+  if (line.length <= head + tail + 3) return line
+  return `${line.slice(0, head).trimEnd()}…${line.slice(-tail).trimStart()}`
+}
+
 // Only frozen *text* segments (💬, for a human) become permanent checkpointLines; tool calls and frozen thinking are ephemeral and collapse away on the next checkpoint.
 export function createProgressTracker(
   initialStatus = DEFAULT_WORKING_STATUS,
@@ -212,6 +233,8 @@ export function createProgressTracker(
     maxEphemeralLines = MAX_EPHEMERAL_LINES,
     maxCheckpointLines = MAX_CHECKPOINT_LINES,
     initialCheckpointLines = [],
+    now = Date.now,
+    heartbeat = false,
   } = {}
 ) {
   const seenToolIds = new Set()
@@ -221,6 +244,11 @@ export function createProgressTracker(
   let liveKind = null // 'thinking' | 'text' | null
   let status = initialStatus
   let snapshotCache = { text: status }
+  // heartbeat footer: tail of the last tool output + time since the last stream event, so a quiet stretch still visibly moves
+  let lastActivityAt = now()
+  let lastOutput = ''
+  let toolRunning = false
+  let footerShown = null
 
   // a seed is a plain string (old persisted state.json data, or the classic path's own checkpointHistory) or a { line, full } entry (this tracker's own historySnapshot()) — both are accepted so nothing crashes on a pre-upgrade persisted turn.
   for (const seed of initialCheckpointLines) pushCheckpoint(seed?.line ?? seed, seed?.full ?? null)
@@ -264,8 +292,22 @@ export function createProgressTracker(
     return liveKind === 'thinking' ? `🤔 thinking…\n${liveText}` : liveText
   }
 
+  function footerLine() {
+    if (!heartbeat || liveText.trim()) return null // streaming text is its own proof of life
+    if (!checkpoints.length && !ephemeral.length) return null
+    const idle = formatIdle(now() - lastActivityAt)
+    const out = toolRunning ? '' : summarizeOutput(lastOutput)
+    const state = toolRunning ? (idle ? `running ${idle}` : 'running') : idle ? `${idle} ago` : ''
+    if (!out && !state) return null
+    return { prefix: '↳ ', code: out || '(no output)', suffix: state ? ` · ${state}` : '' }
+  }
+
   function historyLines() {
-    return [...checkpoints.map(c => c.line), ...ephemeral.map(renderEphemeral)]
+    const lines = [...checkpoints.map(c => c.line), ...ephemeral.map(renderEphemeral)]
+    const footer = footerLine()
+    footerShown = footer ? flattenToolBody(footer) : null
+    if (footer) lines.push(footer)
+    return lines
   }
 
   // historyLines() entries may be { prefix, code, suffix } triples (a tool-call line's
@@ -277,7 +319,9 @@ export function createProgressTracker(
 
   // Index-aligned with historyLines(): the full untruncated text behind a thinking/said line, or null where there is none.
   function historyFullTexts() {
-    return [...checkpoints.map(c => c.full), ...ephemeral.map(ephemeralFullText)]
+    const fulls = [...checkpoints.map(c => c.full), ...ephemeral.map(ephemeralFullText)]
+    if (footerShown) fulls.push(null)
+    return fulls
   }
 
   function defaultRender() {
@@ -303,6 +347,7 @@ export function createProgressTracker(
 
   function ingest(event) {
     let changed = false
+    lastActivityAt = now()
 
     for (const block of extractAssistantContentBlocks(event)) {
       const trimmed = String(block.text ?? '').trim()
@@ -315,6 +360,8 @@ export function createProgressTracker(
     for (const block of extractToolUseBlocks(event)) {
       if (seenToolIds.has(block.id)) continue
       seenToolIds.add(block.id)
+      toolRunning = true
+      lastOutput = ''
       freezeLive()
       pushEphemeral({ kind: 'tool', id: block.id, name: block.name, input: block.input, state: '⏳' })
       changed = true
@@ -322,6 +369,8 @@ export function createProgressTracker(
 
     // entry.state is bookkeeping only now (not rendered) — must not set `changed`, or every tool completion would force a wasted same-text editMessageText call.
     for (const result of extractToolResults(event)) {
+      toolRunning = false
+      if (result.text) lastOutput = result.text
       const entry = ephemeral.find(e => e.kind === 'tool' && e.id === result.id)
       if (!entry || entry.state !== '⏳') continue // scrolled off, unknown, or already marked — nothing to do
       entry.state = result.isError ? '❌' : '✅'
@@ -354,6 +403,9 @@ export function createProgressTracker(
   // stable object reference across ticks unless ingest() actually changed something,
   // so createStatusUpdater's `latest === lastSent` dedupe keeps working with this shape too
   function snapshot() {
+    const footer = footerLine()
+    const flat = footer ? flattenToolBody(footer) : null
+    if (flat !== footerShown) commit()
     return snapshotCache
   }
 
