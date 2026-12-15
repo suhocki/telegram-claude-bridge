@@ -2247,6 +2247,12 @@ async function runClaudeTurn(
         botMessageIds.push(...(await sendReply(chatId, MOVED_NOTE_TEXT, originMessageId, null, threadId).catch(() => [])))
       }
       await Promise.all(reactionMessageIds.map(id => setReaction(chatId, id, null)))
+      // the thread is now empty of purpose: delete the whole topic (never General)
+      if (threadId != null && Number(threadId) !== 1) {
+        await tg('deleteForumTopic', { chat_id: chatId, message_thread_id: threadId }).catch(e =>
+          log('failed to delete topic after move', e.message)
+        )
+      }
     } else if (cancelled || e.timedOut || wasMoveCancel) {
       // a hard kill often beats runClaude's own capturedSessionId to any stream line, so fall back to the resume id this turn was already given
       const resumableSessionId = e.cancelledResult?.session_id ?? getSessionId() ?? resumeSessionId
