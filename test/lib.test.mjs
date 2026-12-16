@@ -34,6 +34,7 @@ import {
   extractAttachment,
   extractReplyToMessageId,
   extractQuotedText,
+  buildMessageLogLine,
   resolveJoinedReplyContext,
   resolveBatchReplyContext,
   buildAttachmentCaption,
@@ -3724,4 +3725,10 @@ test('mergeCapturedSessionId: changed id keeps the existing cost', () => {
 test('mergeCapturedSessionId: missing id yields no update', () => {
   assert.equal(mergeCapturedSessionId({ id: 'abc', costUsd: 1 }, null), null)
   assert.equal(mergeCapturedSessionId(undefined, undefined), null)
+})
+
+test('buildMessageLogLine: one JSONL line with id and text, null without text', () => {
+  const line = buildMessageLogLine('in', { message_id: 5, chat: { id: 1 }, from: { username: 'u' }, date: 86400, text: 'hi' })
+  assert.deepEqual(JSON.parse(line), { id: 5, chat: 1, dir: 'in', from: 'u', ts: '1970-01-02T00:00:00.000Z', text: 'hi' })
+  assert.equal(buildMessageLogLine('in', { message_id: 6, chat: { id: 1 } }), null)
 })

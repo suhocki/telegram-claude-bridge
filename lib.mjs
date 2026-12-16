@@ -1699,7 +1699,7 @@ export function fetchWithTimeout(fetchImpl, url, options, timeoutMs) {
   return fetchImpl(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer))
 }
 
-export function createTelegramClient(apiBase, { fetchImpl = fetch } = {}) {
+export function createTelegramClient(apiBase, { fetchImpl = fetch, onResult = null } = {}) {
   return async function tg(method, params, { timeoutMs = DEFAULT_TELEGRAM_API_TIMEOUT_MS } = {}) {
     const res = await fetchWithTimeout(
       fetchImpl,
@@ -1713,8 +1713,29 @@ export function createTelegramClient(apiBase, { fetchImpl = fetch } = {}) {
     )
     const data = await res.json()
     if (!data.ok) throw new Error(`${method} failed: ${data.description}`)
+    if (onResult) {
+      try {
+        onResult(method, params, data.result)
+      } catch {
+        // logging must never break a Telegram call
+      }
+    }
     return data.result
   }
+}
+
+// one JSONL line per message so a message_id can be turned back into text; a later line with the same id (an edit) wins
+export function buildMessageLogLine(dir, msg) {
+  const text = msg?.text ?? msg?.caption
+  if (!msg?.message_id || !text) return null
+  return JSON.stringify({
+    id: msg.message_id,
+    chat: msg.chat?.id,
+    dir,
+    from: msg.from?.username ?? msg.from?.id ?? null,
+    ts: msg.date ? new Date(msg.date * 1000).toISOString() : null,
+    text,
+  }) + '\n'
 }
 
 export function createKeyedQueue() {

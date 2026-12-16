@@ -8,6 +8,7 @@ import {
   writeFileSync,
   existsSync,
   mkdirSync,
+  appendFileSync,
   statSync,
   rmSync,
   readdirSync,
@@ -172,6 +173,7 @@ import {
   buildRewindNoTurnNotice,
   parseRewindCommand,
   createTelegramClient,
+  buildMessageLogLine,
   fetchWithTimeout,
   FetchTimeoutError,
   validateBridgeConfig,
@@ -529,7 +531,22 @@ async function moveOriginToThread(chatId, origin, targetThreadId) {
 const checkinTimers = new Map()
 for (const key of Object.keys(state.pendingCheckins)) armCheckinTimer(key)
 
-const tg = createTelegramClient(API)
+const messageLogFile = path.join(stateDir, 'messages', `${botSlug}.jsonl`)
+function logMessage(dir, msg) {
+  const line = buildMessageLogLine(dir, msg)
+  if (!line) return
+  try {
+    mkdirSync(path.dirname(messageLogFile), { recursive: true })
+    appendFileSync(messageLogFile, line)
+  } catch {
+    // best effort
+  }
+}
+const tg = createTelegramClient(API, {
+  onResult: (method, _params, result) => {
+    if (method === 'sendMessage' || method === 'editMessageText') logMessage('out', result)
+  },
+})
 const loadButtonsModule = createButtonsModuleLoader(resolveButtonsModulePath(buttonsModule, cwd))
 
 // Returns the ids of the messages it created (empty for an edit of an existing one) so a
@@ -2344,6 +2361,7 @@ async function handleMessage(msg) {
   const threadId = resolveThreadId(msg)
   const userId = String(msg.from?.id ?? '')
   if (!isAuthorizedMessage(msg)) return
+  logMessage('in', msg)
   // every authorized message supersedes whatever interrupted turn a Continue button was still offering, regardless of which branch below handles it
   await clearPendingContinue(chatId, key)
   const memberMessages = mediaGroupMembers(msg)

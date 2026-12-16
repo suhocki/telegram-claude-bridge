@@ -101,3 +101,7 @@ To make job B wait for job A, do not `pgrep -f <prompt-file-name>`: job commands
 ## Lesson: a turn that never ends
 
 `claude -p` emits its `result` event and then keeps running until every Bash `run_in_background` task exits, and starts a follow-up turn when one does. A long-lived one (Chrome for Allegro) kept the turn open forever: placeholder stuck with Cancel, raw `REACT:` visible. `runClaude` now stops claude `RESULT_EXIT_GRACE_MS` (10 s, config `resultExitGraceMs`) after a result unless a new `system/init` shows a follow-up turn started.
+
+## Message log
+
+Every text message the bot sends or receives is appended to `state/messages/<botSlug>.jsonl` (`id`, `chat`, `dir` in/out, `from`, `ts`, `text`). An edit appends a new line with the same id, so the last line wins. Use it to resolve a `reply_to_message_id` when `quoted_text` is missing or truncated (grep `"id":<n>`). Not swept yet.
