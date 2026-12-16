@@ -219,9 +219,13 @@ export function extractReplyToMessageId(msg) {
   return msg?.reply_to_message?.message_id ?? null
 }
 
-// only set for a quote-reply (a selected excerpt), not a plain reply
+// a selected excerpt if the user quoted one, else the text of the replied-to message (so the model sees what is being answered)
+export const MAX_REPLY_CONTEXT_CHARS = 1500
 export function extractQuotedText(msg) {
-  return msg?.quote?.text ?? null
+  if (msg?.quote?.text) return msg.quote.text
+  const t = msg?.reply_to_message?.text ?? msg?.reply_to_message?.caption
+  if (!t) return null
+  return t.length > MAX_REPLY_CONTEXT_CHARS ? t.slice(0, MAX_REPLY_CONTEXT_CHARS) + '…' : t
 }
 
 // resolved as a pair so a reply target is never attached to a different fragment's quoted excerpt

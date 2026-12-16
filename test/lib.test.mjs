@@ -675,9 +675,10 @@ test('extractQuotedText: a quote-reply to a specific excerpt returns just that e
   assert.equal(extractQuotedText(msg), 'several sentences')
 })
 
-test('extractQuotedText: a plain reply with no selected excerpt returns null', () => {
+test('extractQuotedText: a plain reply falls back to the replied-to message text', () => {
   const msg = { message_id: 99, reply_to_message: { message_id: 17, text: 'a long original message' } }
-  assert.equal(extractQuotedText(msg), null)
+  assert.equal(extractQuotedText(msg), 'a long original message')
+  assert.equal(extractQuotedText({ text: 'x' }), null)
 })
 
 test('resolveJoinedReplyContext: the run-starting message\'s own reply target wins over the last fragment\'s (Wave 36 bugfix) — replying to answer a question, then quickly sending more before tapping Join, must not lose that reply', () => {
