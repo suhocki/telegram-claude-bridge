@@ -2572,7 +2572,7 @@ async function handleMessage(msg) {
       ...attachmentAttrs,
       // meta, not msg directly, so a CONFIRMed risky command keeps the original message's reply target
       reply_to_message_id: meta.replyToMessageId,
-      quoted_text: meta.quotedText,
+      quoted_text: meta.quotedText?.replace(/\s*\r?\n\s*/g, ' ¶ '),
     }
 
     const prompt =
