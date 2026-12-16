@@ -35,6 +35,7 @@ import {
   extractReplyToMessageId,
   extractQuotedText,
   buildMessageLogLine,
+  setReplyTextLookup,
   resolveJoinedReplyContext,
   resolveBatchReplyContext,
   buildAttachmentCaption,
@@ -3731,4 +3732,11 @@ test('buildMessageLogLine: one JSONL line with id and text, null without text', 
   const line = buildMessageLogLine('in', { message_id: 5, chat: { id: 1 }, from: { username: 'u' }, date: 86400, text: 'hi' })
   assert.deepEqual(JSON.parse(line), { id: 5, chat: 1, dir: 'in', from: 'u', ts: '1970-01-02T00:00:00.000Z', text: 'hi' })
   assert.equal(buildMessageLogLine('in', { message_id: 6, chat: { id: 1 } }), null)
+})
+
+test('extractQuotedText: topic root service message is not a reply; textless reply uses the lookup', () => {
+  assert.equal(extractQuotedText({ message_thread_id: 7, reply_to_message: { message_id: 7 } }), null)
+  setReplyTextLookup(id => (id === 9 ? 'logged text' : null))
+  assert.equal(extractQuotedText({ message_thread_id: 7, reply_to_message: { message_id: 9 } }), 'logged text')
+  setReplyTextLookup(null)
 })

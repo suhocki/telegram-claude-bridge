@@ -174,6 +174,7 @@ import {
   parseRewindCommand,
   createTelegramClient,
   buildMessageLogLine,
+  setReplyTextLookup,
   fetchWithTimeout,
   FetchTimeoutError,
   validateBridgeConfig,
@@ -543,9 +544,23 @@ function logMessage(dir, msg) {
   }
 }
 const tg = createTelegramClient(API, {
-  onResult: (method, _params, result) => {
+  onResult: (method, params, result) => {
     if (method === 'sendMessage' || method === 'editMessageText') logMessage('out', result)
+    else if (method === 'sendRichMessage' && result?.message_id) {
+      logMessage('out', { ...result, chat: result.chat ?? { id: params?.chat_id }, text: result.text ?? params?.rich_message?.markdown })
+    }
   },
+})
+setReplyTextLookup(id => {
+  let found = null
+  for (const line of readFileSync(messageLogFile, 'utf8').split('\n')) {
+    if (!line.includes(`"id":${id},`)) continue
+    try {
+      const e = JSON.parse(line)
+      if (e.id === id) found = e.text
+    } catch {}
+  }
+  return found
 })
 const loadButtonsModule = createButtonsModuleLoader(resolveButtonsModulePath(buttonsModule, cwd))
 

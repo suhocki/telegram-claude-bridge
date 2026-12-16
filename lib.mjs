@@ -221,9 +221,25 @@ export function extractReplyToMessageId(msg) {
 
 // a selected excerpt if the user quoted one, else the text of the replied-to message (so the model sees what is being answered)
 export const MAX_REPLY_CONTEXT_CHARS = 1500
+let replyTextLookup = null
+// fallback for replies to messages Telegram returns without text (rich messages the bot sent itself)
+export function setReplyTextLookup(fn) {
+  replyTextLookup = fn
+}
+
 export function extractQuotedText(msg) {
   if (msg?.quote?.text) return msg.quote.text
-  const t = msg?.reply_to_message?.text ?? msg?.reply_to_message?.caption
+  const target = msg?.reply_to_message
+  // in a forum topic every message "replies" to the topic-creation service message: not a real reply
+  if (target && target.message_id === msg.message_thread_id && !target.text && !target.caption) return null
+  let t = target?.text ?? target?.caption
+  if (!t && target?.message_id != null && replyTextLookup) {
+    try {
+      t = replyTextLookup(target.message_id)
+    } catch {
+      t = null
+    }
+  }
   if (!t) return null
   return t.length > MAX_REPLY_CONTEXT_CHARS ? t.slice(0, MAX_REPLY_CONTEXT_CHARS) + '…' : t
 }
