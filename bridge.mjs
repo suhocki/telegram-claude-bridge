@@ -228,7 +228,6 @@ import {
   extractNewSubagentBlocks,
   extractFinishedSubagentIds,
 } from './stream-progress.mjs'
-import { loadWorkingPhrases, pickWorkingPhrase, todayDateString } from './working-phrases.mjs'
 
 
 // The launchd plist no longer carries the key; read it from the macOS Keychain so child `claude` runs inherit it.
@@ -282,7 +281,6 @@ const authModeFile = path.join(stateDir, 'auth-mode.txt')
 // Same cross-bot-global scope as authModeFile: picking a Fish Audio voice anywhere applies everywhere.
 const fishVoiceFile = path.join(stateDir, 'fish-voice.json')
 // Resolved against the bridge module's own directory, not cwd/configPath, so every config shares one file.
-const workingPhrasesFile = path.join(path.dirname(fileURLToPath(import.meta.url)), 'working-phrases.json')
 // Undocumented as a normal setting: lets the test suite point a scratch bridge at a fake Telegram server.
 const TELEGRAM_API_ROOT = config.apiBaseUrl || 'https://api.telegram.org'
 const API = `${TELEGRAM_API_ROOT}/bot${botToken}`
@@ -472,23 +470,6 @@ function syncOwnPinThenBroadcastRest(key) {
 
 function isConfigPinMessage(key, messageId) {
   return state.configPinMessages[key]?.id === messageId
-}
-
-// Reads working-phrases.json fresh each call; never throws, since it runs before handleMessage's own try/catch.
-function nextWorkingPhrase() {
-  try {
-    const { phrase, nextState } = pickWorkingPhrase(
-      state.workingPhraseQueue,
-      loadWorkingPhrases(workingPhrasesFile),
-      todayDateString()
-    )
-    state.workingPhraseQueue = nextState
-    saveState(state)
-    return phrase
-  } catch (e) {
-    log('failed to rotate working phrase', e.message)
-    return DEFAULT_WORKING_STATUS
-  }
 }
 
 const state = loadState()
@@ -2133,10 +2114,26 @@ async function runClaudeTurn(
   // tool_use's id; created when it starts, deleted once its tool_result comes back
   const subagentControllers = new Map()
 
+  let lazyPlaceholderStarted = false
   async function routeEvent(event) {
     const parentId = event?.parent_tool_use_id ?? null
     const parentEntry = parentId ? subagentControllers.get(parentId) : null
     ;(parentEntry ? parentEntry.controller : rootController).ingest(event)
+
+    // first visible output of the turn: only now does the progress message appear
+    if (!lazyPlaceholderStarted && currentPlaceholderId == null && !run.finished && !parentId && (event?.type === 'assistant' || event?.type === 'stream_event')) {
+      lazyPlaceholderStarted = true
+      const kb = buildRunKeyboard(chatId, run)
+      const id = await sendWorkingPlaceholder(chatId, workingStatus, originMessageId, kb, threadId, 'failed to send lazy working placeholder')
+      if (id != null) {
+        currentPlaceholderId = id
+        run.placeholderId = id
+        botMessageIds.push(id)
+        rootController.setMessageId(id)
+        rootController.setKeyboard(kb)
+        await rootController.editPlaceholder(rootController.tracker.snapshot()).catch(() => {})
+      }
+    }
 
     for (const block of extractNewSubagentBlocks(event, subagentControllers)) {
       const controller = createPlaceholderController(chatId, null, chatRateGate)
@@ -2474,7 +2471,7 @@ async function handleMessage(msg) {
   // every album member gets its own receipt reaction, not just the one whose id anchors this turn
   await Promise.all(reactionMessageIds.map(id => setReaction(chatId, id, RECEIPT_REACTION)))
 
-  const workingStatus = nextWorkingPhrase()
+  const workingStatus = DEFAULT_WORKING_STATUS
   // every message the bot posts for this turn, so a later rewind past this turn can delete them
   const botMessageIds = [...(msg.extraBotMessageIds ?? [])]
   const run = {
@@ -2508,14 +2505,7 @@ async function handleMessage(msg) {
   activeRuns.set(key, run)
 
   const turnResult = await withTypingIndicator(chatId, threadId, async () => {
-    run.placeholderId = await sendWorkingPlaceholder(
-      chatId,
-      workingStatus,
-      msg.message_id,
-      buildRunKeyboard(chatId, run),
-      threadId,
-      'failed to send working placeholder'
-    )
+    // no placeholder yet: runClaudeTurn creates it lazily on the first streamed output (the 👀 reaction already acknowledges receipt)
     if (run.placeholderId != null) botMessageIds.push(run.placeholderId)
 
     const attachmentResults = attachments.length ? await Promise.all(attachments.map(downloadAttachmentLogged)) : []
@@ -2612,7 +2602,7 @@ async function handleMessage(msg) {
 
 async function handleContinue(chatId, key, threadId, pending) {
   const priorSession = normalizeSession(state.sessions[key])
-  const workingStatus = nextWorkingPhrase()
+  const workingStatus = DEFAULT_WORKING_STATUS
   const botMessageIds = [pending.placeholderId]
   const run = {
     cancel() {
