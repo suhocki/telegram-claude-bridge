@@ -929,7 +929,7 @@ test('createProgressTracker heartbeat: footer shows output ends and idle time', 
   let t = 0
   const tr = createProgressTracker('w', { heartbeat: true, now: () => t })
   tr.ingest({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'a', name: 'Bash', input: { command: 'ls' } }] } })
-  assert.match(tr.snapshot().text, /↳ \(no output\) · running$/)
+  assert.match(tr.snapshot().text, /↳ … · running$/)
   t = 12000
   assert.match(tr.snapshot().text, /running 10s$/)
   t = 13000
@@ -937,4 +937,7 @@ test('createProgressTracker heartbeat: footer shows output ends and idle time', 
   t = 75000
   const text = tr.snapshot().text
   assert.match(text, /↳ a{22}…b{32} · 1m 00s ago$/)
+  // next command starts: previous output tail stays instead of "(no output)"
+  tr.ingest({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'b', name: 'Bash', input: { command: 'sleep 9' } }] } })
+  assert.match(tr.snapshot().text, /↳ a{22}…b{32} · running/)
 })

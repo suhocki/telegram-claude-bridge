@@ -296,10 +296,10 @@ export function createProgressTracker(
     if (!heartbeat || liveText.trim()) return null // streaming text is its own proof of life
     if (!checkpoints.length && !ephemeral.length) return null
     const idle = formatIdle(now() - lastActivityAt)
-    const out = toolRunning ? '' : summarizeOutput(lastOutput)
+    const out = summarizeOutput(lastOutput) // while a tool runs this is the previous command's tail
     const state = toolRunning ? (idle ? `running ${idle}` : 'running') : idle ? `${idle} ago` : ''
     if (!out && !state) return null
-    return { prefix: '↳ ', code: out || '(no output)', suffix: state ? ` · ${state}` : '' }
+    return { prefix: '↳ ', code: out || (toolRunning ? '…' : '(no output)'), suffix: state ? ` · ${state}` : '' }
   }
 
   function historyLines() {
@@ -361,7 +361,6 @@ export function createProgressTracker(
       if (seenToolIds.has(block.id)) continue
       seenToolIds.add(block.id)
       toolRunning = true
-      lastOutput = ''
       freezeLive()
       pushEphemeral({ kind: 'tool', id: block.id, name: block.name, input: block.input, state: '⏳' })
       changed = true
