@@ -2212,9 +2212,11 @@ async function runClaudeTurn(
     if (currentPlaceholderId != null && run.transcriptQuoteHtml) {
       // the placeholder is also the transcript message — keep it, drop the progress log (setMessageId(null) stops any queued progress edit)
       rootController.setMessageId(null)
-      await tg('editMessageText', buildPlaceholderEditParams(chatId, currentPlaceholderId, run.transcriptQuoteHtml, true)).catch(e =>
-        log('failed to restore transcript quote', e.message)
-      )
+      const { method, params } = buildRichReplyCall(chatId, withTranscriptHeader(run.transcript, '').trim(), null, currentPlaceholderId, null, null)
+      await tg(method, params).catch(async e => {
+        log('failed to restore collapsed transcript, falling back to quote', e.message)
+        await tg('editMessageText', buildPlaceholderEditParams(chatId, currentPlaceholderId, run.transcriptQuoteHtml, true)).catch(() => {})
+      })
     } else if (currentPlaceholderId != null) {
       // only untrack on a confirmed delete, so a failed one still gets the finally block's cleanup + a rewind retry
       try {
