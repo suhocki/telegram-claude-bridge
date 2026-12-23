@@ -3742,11 +3742,17 @@ test('extractQuotedText: topic root service message is not a reply; textless rep
 })
 
 import { withTranscriptHeader } from '../markdown-html.mjs'
-test('withTranscriptHeader: puts the transcript in a collapsed details block above the body', () => {
-  const out = withTranscriptHeader('a <b> & c', 'progress')
-  assert.ok(out.startsWith('<details><summary>🎤 Расшифровка</summary>'))
-  assert.ok(out.includes('a &lt;b&gt; &amp; c'))
+test('withTranscriptHeader: long transcript collapses behind a 2-line preview', () => {
+  const long = 'слово '.repeat(60) + '<b> & c'
+  const out = withTranscriptHeader(long, 'progress')
+  assert.ok(out.startsWith('<details><summary>🎤 слово'))
+  assert.ok(out.includes('…</summary>'))
+  assert.ok(out.includes('&lt;b&gt; &amp; c'))
   assert.ok(out.endsWith('</details>\n\nprogress'))
+})
+test('withTranscriptHeader: short transcript stays inline, no details', () => {
+  assert.equal(withTranscriptHeader('a <b> & c', 'progress'), '🎤 a &lt;b&gt; &amp; c\n\nprogress')
+  assert.equal(withTranscriptHeader('short', ''), '🎤 short')
 })
 test('withTranscriptHeader: no transcript leaves the body untouched', () => {
   assert.equal(withTranscriptHeader('  ', 'progress'), 'progress')

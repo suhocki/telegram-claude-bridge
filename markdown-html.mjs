@@ -463,11 +463,32 @@ function assembleBody(pieces, isCode) {
   return parts.join(ENTRY_SEPARATOR)
 }
 
-// One message holding both the voice transcript (collapsed on top) and the live progress below it.
+const TRANSCRIPT_LINE_CHARS = 40
+const TRANSCRIPT_INLINE_MAX_LINES = 6
+const TRANSCRIPT_PREVIEW_LINES = 2
+
+function estimateLines(text) {
+  return text.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / TRANSCRIPT_LINE_CHARS)), 0)
+}
+
+function transcriptPreview(text) {
+  const flat = text.replace(/\s+/g, ' ')
+  const max = TRANSCRIPT_LINE_CHARS * TRANSCRIPT_PREVIEW_LINES
+  if (flat.length <= max) return flat
+  const cut = flat.slice(0, max)
+  const sp = cut.lastIndexOf(' ')
+  return `${(sp > max / 2 ? cut.slice(0, sp) : cut).trimEnd()}…`
+}
+
+// One message holding both the voice transcript on top and the live progress below it: up to 6 lines shown inline, longer ones collapse behind a 2-line preview.
 export function withTranscriptHeader(transcript, body) {
   const t = String(transcript ?? '').trim()
   if (!t) return body
-  return `${detailsBlock('🎤 Расшифровка', escapeHtml(t))}\n\n${body}`
+  const header =
+    estimateLines(t) <= TRANSCRIPT_INLINE_MAX_LINES
+      ? `🎤 ${escapeHtml(t)}`
+      : detailsBlock(`🎤 ${escapeHtml(transcriptPreview(t))}`, escapeHtml(t))
+  return body ? `${header}\n\n${body}` : header
 }
 
 export function renderRichTranscript(historyLines, liveText, { limit = 30000, fullTexts = [] } = {}) {
