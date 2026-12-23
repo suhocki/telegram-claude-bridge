@@ -463,6 +463,13 @@ function assembleBody(pieces, isCode) {
   return parts.join(ENTRY_SEPARATOR)
 }
 
+// One message holding both the voice transcript (collapsed on top) and the live progress below it.
+export function withTranscriptHeader(transcript, body) {
+  const t = String(transcript ?? '').trim()
+  if (!t) return body
+  return `${detailsBlock('🎤 Расшифровка', escapeHtml(t))}\n\n${body}`
+}
+
 export function renderRichTranscript(historyLines, liveText, { limit = 30000, fullTexts = [] } = {}) {
   const entries = (historyLines ?? []).map((line, i) => ({ line, full: fullTexts[i] || null })).filter(entry => entry.line)
   const live = String(liveText ?? '').trim()

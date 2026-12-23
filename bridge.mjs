@@ -214,7 +214,7 @@ import {
 } from './jobs.mjs'
 import { loadGlobalAuthMode, saveGlobalAuthMode, seedGlobalAuthModeIfMissing, collectLegacyAuthModeValues } from './auth-mode.mjs'
 import { loadGlobalFishVoice, saveGlobalFishVoice } from './fish-voice.mjs'
-import { markdownToTelegramHtmlChunks, htmlToPlainFallback, renderRichTranscript } from './markdown-html.mjs'
+import { markdownToTelegramHtmlChunks, htmlToPlainFallback, renderRichTranscript, withTranscriptHeader } from './markdown-html.mjs'
 import {
   DEFAULT_WORKING_STATUS,
   createLineSplitter,
@@ -575,8 +575,9 @@ async function sendReply(chatId, text, replyToMessageId, editMessageId, threadId
 
 // Used when there's no placeholder to freeze into a quote (it never got sent, or freezing it
 // failed) — the transcript still has to reach the chat somehow.
-async function sendTranscriptQuote(chatId, quoteHtml, replyToMessageId, threadId) {
+async function sendTranscriptQuote(chatId, quoteHtml, replyToMessageId, threadId, keyboard = null) {
   const params = {
+    ...(keyboard ? { reply_markup: keyboard } : {}),
     chat_id: chatId,
     text: quoteHtml,
     parse_mode: 'HTML',
@@ -597,31 +598,6 @@ async function sendTranscriptQuote(chatId, quoteHtml, replyToMessageId, threadId
       return null
     }
   }
-}
-
-async function freezePlaceholderAsTranscript(chatId, placeholderId, quoteHtml, workingStatus, cancelKeyboard, threadId) {
-  const freezeParams = buildPlaceholderEditParams(chatId, placeholderId, quoteHtml, true)
-  try {
-    await tg('editMessageText', freezeParams)
-  } catch (e) {
-    log('failed to freeze placeholder as transcript quote, retrying as plain text', e.message)
-    const { parse_mode, ...plainParams } = freezeParams
-    try {
-      await tg('editMessageText', { ...plainParams, text: htmlToPlainFallback(quoteHtml) })
-    } catch (e2) {
-      log('plain-text retry also failed to freeze placeholder', e2.message)
-      return { frozen: false, placeholderId }
-    }
-  }
-  const newPlaceholderId = await sendWorkingPlaceholder(
-    chatId,
-    workingStatus,
-    placeholderId,
-    cancelKeyboard,
-    threadId,
-    'failed to send post-transcript working placeholder'
-  )
-  return { frozen: true, placeholderId: newPlaceholderId }
 }
 
 async function setReaction(chatId, messageId, emoji) {
@@ -1916,7 +1892,8 @@ function createPlaceholderController(
   sharedGate = null,
   keyboard = null,
   initialStatus = DEFAULT_WORKING_STATUS,
-  initialCheckpointLines = []
+  initialCheckpointLines = [],
+  getTranscript = () => null
 ) {
   let messageId = initialMessageId
   // mutable: lets setKeyboard() update an already-streaming placeholder's Join count outside the periodic tick
@@ -1951,7 +1928,8 @@ function createPlaceholderController(
 
   async function sendTiered(text, isTrackerRendered) {
     if (richFailureStreak < RICH_TIER_FAILURE_THRESHOLD) {
-      const { method, params } = buildRichReplyCall(chatId, text, null, messageId, null, currentKeyboard)
+      const richText = isTrackerRendered && typeof text === 'string' ? withTranscriptHeader(getTranscript(), text) : text
+      const { method, params } = buildRichReplyCall(chatId, richText, null, messageId, null, currentKeyboard)
       const outcome = await attemptEdit(method, params, 'rich editMessageText')
       if (outcome === 'ok') {
         richFailureStreak = 0
@@ -2107,7 +2085,7 @@ async function runClaudeTurn(
 
   // shared by root + every subagent placeholder below, so a 429 on any one of them backs off every concurrent edit loop writing to this chat
   const chatRateGate = createChatRateGate()
-  const rootController = createPlaceholderController(chatId, currentPlaceholderId, chatRateGate, cancelKeyboard, workingStatus, checkpointHistory)
+  const rootController = createPlaceholderController(chatId, currentPlaceholderId, chatRateGate, cancelKeyboard, workingStatus, checkpointHistory, () => run.transcript)
   run.pushKeyboard = kb => rootController.pushKeyboard(kb)
 
   // one placeholder message per parallel subagent (Agent tool call), keyed by that
@@ -2231,7 +2209,13 @@ async function runClaudeTurn(
       // new message, not an edit of the placeholder, so Telegram pushes a notification
       botMessageIds.push(...(await sendReply(chatId, replyText, originMessageId, null, threadId, keyboard)))
     }
-    if (currentPlaceholderId != null) {
+    if (currentPlaceholderId != null && run.transcriptQuoteHtml) {
+      // the placeholder is also the transcript message — keep it, drop the progress log (setMessageId(null) stops any queued progress edit)
+      rootController.setMessageId(null)
+      await tg('editMessageText', buildPlaceholderEditParams(chatId, currentPlaceholderId, run.transcriptQuoteHtml, true)).catch(e =>
+        log('failed to restore transcript quote', e.message)
+      )
+    } else if (currentPlaceholderId != null) {
       // only untrack on a confirmed delete, so a failed one still gets the finally block's cleanup + a rewind retry
       try {
         await tg('deleteMessage', { chat_id: chatId, message_id: currentPlaceholderId })
@@ -2521,24 +2505,25 @@ async function handleMessage(msg) {
         run.promptText = promptText
         const quoteHtml = buildTranscriptQuoteHtml(transcription.text)
         if (quoteHtml) {
-          const frozen =
-            run.placeholderId != null
-              ? await freezePlaceholderAsTranscript(
-                  chatId,
-                  run.placeholderId,
-                  quoteHtml,
-                  workingStatus,
-                  buildRunKeyboard(chatId, run),
-                  threadId
-                )
-              : null
-          if (frozen?.frozen) {
-            run.placeholderId = frozen.placeholderId
-            if (run.placeholderId != null) botMessageIds.push(run.placeholderId)
-          } else {
-            // no placeholder to freeze, or freezing it failed outright — the transcript still has to show up somewhere
-            const quoteMessageId = await sendTranscriptQuote(chatId, quoteHtml, msg.message_id, threadId)
-            if (quoteMessageId != null) botMessageIds.push(quoteMessageId)
+          // one message: the transcript shows as a plain quote now, and the progress controller later edits this same message (transcript collapsed on top, progress below)
+          run.transcript = transcription.text
+          run.transcriptQuoteHtml = quoteHtml
+          const cancelKb = buildRunKeyboard(chatId, run)
+          let ok = false
+          if (run.placeholderId != null) {
+            try {
+              await tg('editMessageText', buildPlaceholderEditParams(chatId, run.placeholderId, quoteHtml, true, cancelKb))
+              ok = true
+            } catch (e) {
+              log('failed to turn placeholder into transcript quote', e.message)
+            }
+          }
+          if (!ok) {
+            const quoteMessageId = await sendTranscriptQuote(chatId, quoteHtml, msg.message_id, threadId, cancelKb)
+            if (quoteMessageId != null) {
+              run.placeholderId = quoteMessageId
+              botMessageIds.push(quoteMessageId)
+            }
           }
         }
       }

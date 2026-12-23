@@ -3740,3 +3740,15 @@ test('extractQuotedText: topic root service message is not a reply; textless rep
   assert.equal(extractQuotedText({ message_thread_id: 7, reply_to_message: { message_id: 9 } }), 'logged text')
   setReplyTextLookup(null)
 })
+
+import { withTranscriptHeader } from '../markdown-html.mjs'
+test('withTranscriptHeader: puts the transcript in a collapsed details block above the body', () => {
+  const out = withTranscriptHeader('a <b> & c', 'progress')
+  assert.ok(out.startsWith('<details><summary>🎤 Расшифровка</summary>'))
+  assert.ok(out.includes('a &lt;b&gt; &amp; c'))
+  assert.ok(out.endsWith('</details>\n\nprogress'))
+})
+test('withTranscriptHeader: no transcript leaves the body untouched', () => {
+  assert.equal(withTranscriptHeader('  ', 'progress'), 'progress')
+  assert.equal(withTranscriptHeader(null, 'progress'), 'progress')
+})
