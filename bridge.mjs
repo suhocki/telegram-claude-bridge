@@ -1145,6 +1145,9 @@ function cancelCheckin(key) {
   delete state.pendingCheckins[key]
 }
 
+// The retry resumes a session that already holds the original message, so a short nudge replaces re-sending the whole prompt (which would land in the transcript twice).
+const EMPTY_RETRY_NUDGE = '[bridge] Your previous reply was empty. Answer the last user message above.'
+
 function persistCapturedSessionId(key, sessionId) {
   const merged = mergeCapturedSessionId(state.sessions[key], sessionId)
   if (!merged) return
@@ -1183,7 +1186,7 @@ async function runCheckin(key) {
     let resumeSessionId = sessionId
     let newSession = priorSession
     for (let attempt = 0; ; attempt++) {
-      result = await runClaude(checkinPrompt, resumeSessionId, undefined, currentAuthMode(), currentModelConfig(key), key).promise
+      result = await runClaude(attempt === 0 ? checkinPrompt : EMPTY_RETRY_NUDGE, resumeSessionId, undefined, currentAuthMode(), currentModelConfig(key), key).promise
       newSession = accumulateAttemptCost(newSession, key, result)
       markers = extractResponseMarkers(result.result)
       if (!shouldRetryEmptyResult(result, markers) || attempt >= MAX_EMPTY_RESULT_RETRIES) break
@@ -1280,12 +1283,40 @@ function clearJobOnDoneCheckinsForThread(key) {
   }
 }
 
+const JOB_IDLE_REPORT_MS = 55 * 60 * 1000
+
+function buildIdleJobReport(job, logTail) {
+  const outcome =
+    job.status === 'done' ? `finished (exit code ${job.exitCode})`
+    : job.status === 'timed-out' ? `timed out after ${job.timeoutMinutes} min`
+    : job.status === 'unknown' ? 'outcome unknown (bridge restarted)'
+    : `failed${job.exitCode != null ? ` (exit code ${job.exitCode})` : ''}`
+  let detail = ''
+  for (const line of String(logTail ?? '').split('\n').reverse()) {
+    if (!line.includes('"type":"result"')) continue
+    try {
+      const r = JSON.parse(line)
+      if (typeof r.result === 'string') detail = r.result.trim()
+    } catch {}
+    break
+  }
+  if (!detail) detail = String(logTail ?? '').trim().split('\n').slice(-8).join('\n')
+  detail = detail.slice(-1500)
+  return `Job "${job.description}" ${outcome}. The session was idle for over an hour, so I did not wake it.${detail ? `\n\n${detail}` : ''}\n\nLog: ${job.logPath}`
+}
+
 // Shared terminal-transition path for a job (own exit, liveness-poll miss, or boot reconciliation): persists the record, fires onDoneCheckin, refreshes the status message.
 function finalizeJob(jobId, record) {
   jobChildren.delete(jobId)
   state.jobs[jobId] = record
   saveState(state)
-  if (record.onDoneCheckin) {
+  const idleMs = Date.now() - (state.threadActivity[record.notifyThreadKey] ?? 0)
+  if (record.onDoneCheckin && !record.onDoneCheckin.instruction && record.startedAt != null && idleMs > JOB_IDLE_REPORT_MS) {
+    // The prompt cache expired: resuming the session would re-write its whole context just to say "done". Post the result directly instead.
+    const { chatId, threadId } = parseThreadKey(record.notifyThreadKey)
+    const text = buildIdleJobReport(record, readJobLogTail(record.logPath, 6000))
+    sendReply(chatId, text, null, null, threadId).catch(e => log('idle job report failed', e.message))
+  } else if (record.onDoneCheckin) {
     const sessionId = normalizeSession(state.sessions[record.notifyThreadKey])?.id
     if (!sessionId) {
       log('skipping job completion check-in, no session for thread', record.notifyThreadKey)
@@ -2177,7 +2208,7 @@ async function runClaudeTurn(
     let markers
     let newSession = priorSession
     for (let attempt = 0; ; attempt++) {
-      const claude = runClaude(prompt, resumeSessionId, event => routeEvent(event), authMode, modelConfig, key)
+      const claude = runClaude(attempt === 0 ? prompt : EMPTY_RETRY_NUDGE, resumeSessionId, event => routeEvent(event), authMode, modelConfig, key)
       getSessionId = claude.getSessionId
       run.cancel = () => {
         if (cancelled) return
