@@ -530,7 +530,7 @@ test('buildJobCompletionCheckinInstruction: a successful job reports its exit co
   const instruction = buildJobCompletionCheckinInstruction(job)
   assert.match(instruction, /finished with exit code 0/)
   assert.match(instruction, /\/x\/j1\.log/)
-  assert.match(instruction, /report the result to the user/)
+  assert.match(instruction, /report the result to the user/i)
 })
 
 test('buildJobCompletionCheckinInstruction: a failed job says so, a timed-out job says so distinctly', () => {

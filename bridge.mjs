@@ -473,6 +473,15 @@ function isConfigPinMessage(key, messageId) {
 }
 
 const state = loadState()
+// one-time: costs stored before 2026-12-29 summed running totals and are inflated 20-45x; restart from 0 so /status and the warning threshold are true again
+if (!state.costFixV1) {
+  for (const k of Object.keys(state.sessions ?? {})) {
+    const sess = normalizeSession(state.sessions[k])
+    if (sess) state.sessions[k] = { ...sess, costUsd: 0 }
+  }
+  state.costFixV1 = true
+  saveState(state)
+}
 const chatQueue = createKeyedQueue()
 // thread key -> single in-flight run { cancel(), promptText, placeholderId, pending, finished, pushKeyboard() }; chatQueue guarantees only one at a time.
 const activeRuns = new Map()
@@ -760,7 +769,9 @@ function runClaude(prompt, sessionId, onEvent, authMode, modelConfig, notifyThre
 
   // detached so `child.pid` is its own process-group leader: killing -child.pid kills
   // the whole tree (claude itself plus any Bash-spawned OS subprocesses), not just claude
-  const child = spawn('claude', args, { cwd, env: buildChildEnv(process.env, authMode), detached: true })
+  // compact earlier than the org default (~350k): reading context past 200k is the expensive part. An already-set env var wins.
+  const childEnv = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '200000', ...buildChildEnv(process.env, authMode) }
+  const child = spawn('claude', args, { cwd, env: childEnv, detached: true })
   const pushChunk = createLineSplitter()
   let result = null
   let capturedSessionId = null
@@ -1309,6 +1320,7 @@ function startJob(jobId, spec, specPath) {
     // detached so child.pid is its own process-group leader, immune to the claude turn's own process-group kill on cancel/timeout.
     child = spawn('/bin/sh', ['-c', spec.command], {
       cwd: spec.cwd ? expandHome(spec.cwd, homedir()) : cwd,
+      env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '200000', ...process.env },
       detached: true,
       stdio: ['ignore', fd, fd],
     })
@@ -1605,7 +1617,7 @@ function runOneShotClaudePrompt(prompt, authMode, timeoutMs, modelArgs, label) {
     }
     // detached, same as runClaude/runSpawn, so a timeout SIGKILLs the whole process group rather than leaving a reparented tool-call subprocess running
     // stdin explicitly closed (not an unwritten pipe): an open stdin pipe makes the claude CLI wait ~3s for input before proceeding, even though this call never writes to it.
-    const child = spawn('claude', ['-p', prompt, ...modelArgs, '--output-format', 'json', '--permission-mode', 'bypassPermissions'], {
+    const child = spawn('claude', ['-p', prompt, ...modelArgs, '--output-format', 'json', '--permission-mode', 'bypassPermissions', '--strict-mcp-config', '--tools', ''], {
       cwd,
       env: buildChildEnv(process.env, authMode),
       detached: true,

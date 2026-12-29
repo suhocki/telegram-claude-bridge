@@ -152,9 +152,10 @@ export function normalizeSession(raw) {
   return { id: raw.id, costUsd: raw.costUsd ?? 0 }
 }
 
-export function accumulateSessionCost(session, sessionId, deltaUsd) {
+// `claude --resume` reports total_cost_usd for the WHOLE session, not for this turn, so the result is a running total: keep the larger of stored and reported (a cancelled turn reports 0 and must not lower it).
+export function accumulateSessionCost(session, sessionId, totalUsd) {
   const prevCost = session?.costUsd ?? 0
-  const cost = Math.round((prevCost + (Number(deltaUsd) || 0)) * 1e6) / 1e6
+  const cost = Math.round(Math.max(prevCost, Number(totalUsd) || 0) * 1e6) / 1e6
   return { id: sessionId, costUsd: cost }
 }
 

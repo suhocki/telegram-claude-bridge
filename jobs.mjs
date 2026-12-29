@@ -273,7 +273,7 @@ export function buildJobCompletionCheckinInstruction(job) {
         : job.status === 'unknown'
           ? 'was lost track of (the bridge restarted while it was running and it was gone by the time a new instance checked) — the actual outcome is unknown'
           : `failed${job.exitCode != null ? ` with exit code ${job.exitCode}` : ''}`
-  const base = `Background job "${job.description}" (id ${job.id}) ${outcome}. Its full output log is at ${job.logPath} — read it and report the result to the user.`
+  const base = `Background job "${job.description}" (id ${job.id}) ${outcome}. Its output log is at ${job.logPath} (can be many MB of stream-json): read only the end with "tail -c 4000", grep for more if needed, never the whole file. Then report the result to the user.`
   return job.onDoneCheckin?.instruction
     ? `${base}\n\nAdditional instruction given when the job was started: ${job.onDoneCheckin.instruction}`
     : base

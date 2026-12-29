@@ -538,9 +538,10 @@ test('accumulateSessionCost: starts a fresh session at the given delta when ther
   assert.deepEqual(accumulateSessionCost(null, 'sess-1', 0.02), { id: 'sess-1', costUsd: 0.02 })
 })
 
-test('accumulateSessionCost: adds the delta on top of the previous cumulative cost', () => {
+test('accumulateSessionCost: total_cost_usd is a session running total, not a delta', () => {
   const prev = { id: 'sess-1', costUsd: 0.1 }
-  assert.deepEqual(accumulateSessionCost(prev, 'sess-1', 0.05), { id: 'sess-1', costUsd: 0.15 })
+  assert.deepEqual(accumulateSessionCost(prev, 'sess-1', 0.15), { id: 'sess-1', costUsd: 0.15 })
+  assert.deepEqual(accumulateSessionCost(prev, 'sess-1', 0), { id: 'sess-1', costUsd: 0.1 })
 })
 
 test('accumulateSessionCost: a missing/NaN delta is treated as 0', () => {
@@ -551,13 +552,13 @@ test('accumulateSessionCost: a missing/NaN delta is treated as 0', () => {
 
 test('accumulateSessionCost: rounds away floating point drift', () => {
   const prev = { id: 'sess-1', costUsd: 0.1 }
-  const result = accumulateSessionCost(prev, 'sess-1', 0.2)
+  const result = accumulateSessionCost(prev, 'sess-1', 0.30000000004)
   assert.equal(result.costUsd, 0.3)
 })
 
 test('accumulateSessionCost: adopts the new session id even if it changed', () => {
   const prev = { id: 'sess-old', costUsd: 0.1 }
-  assert.deepEqual(accumulateSessionCost(prev, 'sess-new', 0.05), { id: 'sess-new', costUsd: 0.15 })
+  assert.deepEqual(accumulateSessionCost(prev, 'sess-new', 0.15), { id: 'sess-new', costUsd: 0.15 })
 })
 
 test('crossedCostThreshold: false when no threshold is configured', () => {
